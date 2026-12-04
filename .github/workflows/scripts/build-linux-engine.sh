@@ -23,6 +23,17 @@ case "${BACKEND:?BACKEND is required}" in
   hip)
     scripts="$PWD/.github/workflows/scripts"
     cd strata
+    python3 -c '
+from pathlib import Path
+path = Path("tools/packaging/lib_notices.py")
+text = path.read_text(encoding="utf-8")
+needle = "\"libllvm*\", \"libclang-cpp*\""
+if "\"libomp*\"" not in text:
+    if needle not in text:
+        raise SystemExit("Unexpected upstream lib_notices.py: LLVM library rule not found")
+    text = text.replace(needle, needle + ", \"libomp*\"", 1)
+    path.write_text(text, encoding="utf-8")
+'
     if [[ -n "${STRATA_REQUIRED_TUNING_ARCHS?ROCm toolchain setup must run before the HIP build}" ]]; then
       mkdir -p "$RUNNER_TEMP/strata-tuning-check"
       python3 tools/packaging/stage_tuning.py \
@@ -35,12 +46,14 @@ case "${BACKEND:?BACKEND is required}" in
       VARIANT="${VARIANT:?VARIANT is required}" \
         ARCHS="$ARCHS" \
         JOBS="$jobs" \
+        PKGVER="${STRATA_QWEN_PACKAGE_VERSION:-0.1.73}" \
         COMMIT="${COMMIT:?COMMIT is required}" \
         NO_PACKAGE=1 \
         bash tools/packaging/build_hip_linux.sh
     else
       VARIANT="${VARIANT:?VARIANT is required}" \
         JOBS="$jobs" \
+        PKGVER="${STRATA_QWEN_PACKAGE_VERSION:-0.1.73}" \
         COMMIT="${COMMIT:?COMMIT is required}" \
         NO_PACKAGE=1 \
         bash tools/packaging/build_hip_linux.sh
