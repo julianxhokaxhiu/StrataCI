@@ -10,7 +10,7 @@ case "${BACKEND:?BACKEND is required}" in
   sycl) output="strata/out-engine-sycl" ;;
   *) echo "Unsupported Linux engine backend: $BACKEND" >&2; exit 1 ;;
 esac
-if [[ -n "${FAMILY:-}" && "$FAMILY" != qwen ]]; then
+if [[ -n "${FAMILY:-}" && "$FAMILY" != qwen && "$FAMILY" != q4-lite ]]; then
   output="strata/out-engine-$FAMILY"
 fi
 
@@ -19,9 +19,12 @@ package=$(find "$output" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -qu
 python3 strata/tools/packaging/package_engine.py --verify "$package"
 
 if [[ "$BACKEND" == hip ]]; then
-  python3 .github/workflows/scripts/prepare_linux_hip_package.py --stage "$package" --verify
+  python3 .github/workflows/scripts/prepare_linux_hip_package.py --stage "$package" --verify --family "${FAMILY:-qwen}"
 fi
-if [[ "$BACKEND" == hip && "${FAMILY:-qwen}" == qwen ]]; then
+if [[ "${FAMILY:-qwen}" == q4-lite ]]; then
+  python3 strata/tools/packaging/binary_deps.py "$package"
+fi
+if [[ "$BACKEND" == hip && ( "${FAMILY:-qwen}" == qwen || "${FAMILY:-qwen}" == q4-lite ) ]]; then
   lt_version=$(sed -n 's/.*"hipblaslt_version":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$package/BUILD.json")
   [[ "$lt_version" == "${STRATA_HIPBLASLT_VERSION:?ROCm toolchain setup must run before archiving}" ]] || {
     echo "Unexpected hipBLASLt version in $package/BUILD.json: $lt_version" >&2

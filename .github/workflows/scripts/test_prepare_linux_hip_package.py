@@ -124,13 +124,43 @@ class HipPackageTests(unittest.TestCase):
                 prepare(self.stage, self.sdk)
 
     def test_custom_shape_entrypoints_find_relocated_runtime(self) -> None:
-        for family in ("inkling", "hy4"):
+        for family in ("inkling", "hy4", "q4-lite"):
             (self.stage / f"strata-{family}").write_bytes(b"\x7fELF")
         with patch("prepare_linux_hip_package.subprocess.run") as run:
             prepare(self.stage, self.sdk)
         patched = {Path(call.args[0][-1]).name for call in run.call_args_list}
-        self.assertTrue({"strata-inkling", "strata-hy4"} <= patched)
+        self.assertTrue({"strata-inkling", "strata-hy4", "strata-q4-lite"} <= patched)
         verify(self.stage)
+
+    def test_qwen4_package_requires_shape_and_both_programs(self) -> None:
+        (self.stage / "strata-q4-lite").write_bytes(b"\x7fELF")
+        metadata = json.loads((self.stage / "BUILD.json").read_text(encoding="utf-8"))
+        metadata["version"] = "0.1.74"
+        (self.stage / "BUILD.json").write_text(json.dumps(metadata), encoding="utf-8")
+        with patch("prepare_linux_hip_package.subprocess.run"):
+            prepare(self.stage, self.sdk)
+        manifest = {"id": "strata-q4-lite", "shape": "q4_lite", "entrypoint": "strata",
+                    "archs": ["gfx1150"], "version": "0.1.74",
+                    "files": [{"path": "strata"}, {"path": "strata-q4-lite"}]}
+        path = self.stage / "engine-component.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        verify(self.stage, "q4-lite")
+        manifest["files"].pop()
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Missing Qwen4 program"):
+            verify(self.stage, "q4-lite")
+        manifest["shape"] = "wrong"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Invalid gfx1150 Qwen4 component metadata"):
+            verify(self.stage, "q4-lite")
+        manifest["shape"] = "q4_lite"
+        manifest["version"] = "0.1.73"
+        metadata = json.loads((self.stage / "BUILD.json").read_text(encoding="utf-8"))
+        metadata["version"] = "0.1.73"
+        (self.stage / "BUILD.json").write_text(json.dumps(metadata), encoding="utf-8")
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Invalid gfx1150 Qwen4 component metadata"):
+            verify(self.stage, "q4-lite")
 
 
 if __name__ == "__main__":

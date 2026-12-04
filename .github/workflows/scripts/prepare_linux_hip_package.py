@@ -23,7 +23,7 @@ def required_kpacks(library: Path, directory: Path, archs: list[str]) -> set[Pat
     return result
 
 
-def verify(stage: Path) -> None:
+def verify(stage: Path, family: str = "") -> None:
     metadata = json.loads((stage / "BUILD.json").read_text(encoding="utf-8"))
     archs = metadata["archs"]
     if not archs:
@@ -35,6 +35,19 @@ def verify(stage: Path) -> None:
         required_kpacks(library, stage / ".kpack", archs)
     if metadata.get("lib_dirs") != ["lib"]:
         raise RuntimeError("HIP package must advertise its lib directory")
+    if family == "q4-lite":
+        manifest = json.loads((stage / "engine-component.json").read_text(encoding="utf-8"))
+        version = manifest.get("version")
+        if (manifest.get("id") != "strata-q4-lite" or manifest.get("shape") != "q4_lite"
+                or manifest.get("entrypoint") != "strata" or manifest.get("archs") != ["gfx1150"]
+                or metadata["archs"] != ["gfx1150"] or version != metadata.get("version")
+                or not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version)
+                or tuple(map(int, version.split("."))) < (0, 1, 74)):
+            raise RuntimeError("Invalid gfx1150 Qwen4 component metadata")
+        files = {entry["path"] for entry in manifest["files"]}
+        for name in ("strata", "strata-q4-lite"):
+            if name not in files or not (stage / name).is_file():
+                raise RuntimeError(f"Missing Qwen4 program in package: {name}")
 
 
 def prepare(stage: Path, sdk: Path) -> None:
@@ -63,7 +76,7 @@ def prepare(stage: Path, sdk: Path) -> None:
         for payload in sorted(payloads):
             shutil.copy2(payload, destination / payload.name)
             print(f"Bundled SDK kernel payload: {payload.name}")
-    for name in ("strata", "strata-vision", "strata-vision-hip", "strata-inkling", "strata-hy4"):
+    for name in ("strata", "strata-vision", "strata-vision-hip", "strata-inkling", "strata-hy4", "strata-q4-lite"):
         binary = stage / name
         if binary.is_file():
             subprocess.run(
@@ -81,9 +94,10 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--sdk", type=Path)
     mode.add_argument("--verify", action="store_true")
+    parser.add_argument("--family", default="")
     args = parser.parse_args()
     if args.verify:
-        verify(args.stage)
+        verify(args.stage, args.family)
     else:
         prepare(args.stage, args.sdk)
 

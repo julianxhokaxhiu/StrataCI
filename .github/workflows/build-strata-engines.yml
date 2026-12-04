@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  STRATA_TAG: v0.2.24
+  STRATA_TAG: v0.2.26
 
 permissions:
   contents: read
@@ -25,9 +25,16 @@ jobs:
             variant: gfx1150
             archs: gfx1150
             platform: linux-x86_64
+          - id: linux-q4-lite-hip-gfx1150
+            os: ubuntu-24.04
+            family: q4-lite
+            backend: hip
+            variant: gfx1150
+            archs: gfx1150
+            platform: linux-x86_64
 
           # Uncomment a target block to enable it; see README.md for new targets.
-          # Upstream 0.2.24's feed covers gfx1150 for Inkling and Hy4; Hy4 remains at package version 0.1.67.
+          # Upstream 0.2.26's feed covers gfx1150 for Inkling and Hy4; Qwen, Inkling and Ling remain on earlier releases.
           # - id: linux-inkling-hip-gfx1150
           #   os: ubuntu-24.04
           #   family: inkling
@@ -283,9 +290,49 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  control:
+    name: Build Linux gfx1150 Control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out StrataCI
+        uses: actions/checkout@v4
+
+      - name: Check out Strata
+        uses: actions/checkout@v4
+        with:
+          repository: Niko1221/Strata
+          ref: ${{ env.STRATA_TAG }}
+          path: strata
+
+      - name: Record Strata source commit
+        id: source
+        shell: bash
+        run: ./.github/workflows/scripts/record-strata-source.sh
+
+      - name: Install Python build dependencies
+        shell: bash
+        run: ./.github/workflows/scripts/install-strata-build-deps.sh
+
+      - name: Test build helpers
+        run: python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
+
+      - name: Build custom Control
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: bash ./.github/workflows/scripts/build-linux-control.sh
+
+      - name: Upload Control package
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-gfx1150-control
+          path: dist/strata-control-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish engine release
-    needs: build
+    needs: [build, control]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

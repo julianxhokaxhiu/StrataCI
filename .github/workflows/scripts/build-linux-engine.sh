@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -n "${FAMILY:-}" && "$FAMILY" != qwen ]]; then
+family=${FAMILY:-qwen}
+if [[ "$family" == q4-lite ]]; then
+  if [[ "${BACKEND:?BACKEND is required}" != hip || "${PLATFORM:?PLATFORM is required}" != linux-x86_64 ||
+        "${VARIANT:-}" != gfx1150 || "${ARCHS:-}" != gfx1150 ]]; then
+    echo "Qwen4 helper supports only Linux x86_64 HIP gfx1150" >&2
+    exit 1
+  fi
+elif [[ "$family" != qwen ]]; then
   if [[ "${BACKEND:?BACKEND is required}" == sycl ]]; then
     set +u
     source /opt/intel/oneapi/setvars.sh
@@ -23,6 +30,17 @@ case "${BACKEND:?BACKEND is required}" in
   hip)
     scripts="$PWD/.github/workflows/scripts"
     cd strata
+    python3 -c '
+from pathlib import Path
+path = Path("tools/packaging/lib_notices.py")
+text = path.read_text(encoding="utf-8")
+needle = "\"libllvm*\", \"libclang-cpp*\""
+if "\"libomp*\"" not in text:
+    if needle not in text:
+        raise SystemExit("Unexpected upstream lib_notices.py: LLVM library rule not found")
+    text = text.replace(needle, needle + ", \"libomp*\"", 1)
+    path.write_text(text, encoding="utf-8")
+'
     if [[ -n "${STRATA_REQUIRED_TUNING_ARCHS?ROCm toolchain setup must run before the HIP build}" ]]; then
       mkdir -p "$RUNNER_TEMP/strata-tuning-check"
       python3 tools/packaging/stage_tuning.py \
@@ -31,21 +49,38 @@ case "${BACKEND:?BACKEND is required}" in
         --expect "$STRATA_REQUIRED_TUNING_ARCHS"
     fi
     jobs=${JOBS:-$(nproc)}
+    shape=""
+    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.73}
+    shape_args=()
+    if [[ "$family" == q4-lite ]]; then
+      shape=q4_lite
+      package_version=""
+      shape_args=(--shape "$shape")
+    fi
     if [[ -n "${ARCHS:-}" ]]; then
       VARIANT="${VARIANT:?VARIANT is required}" \
         ARCHS="$ARCHS" \
         JOBS="$jobs" \
+        PKGVER="$package_version" \
+        SHAPE="$shape" \
         COMMIT="${COMMIT:?COMMIT is required}" \
         NO_PACKAGE=1 \
         bash tools/packaging/build_hip_linux.sh
     else
       VARIANT="${VARIANT:?VARIANT is required}" \
         JOBS="$jobs" \
+        PKGVER="$package_version" \
+        SHAPE="$shape" \
         COMMIT="${COMMIT:?COMMIT is required}" \
         NO_PACKAGE=1 \
         bash tools/packaging/build_hip_linux.sh
     fi
     stage="$PWD/work-$VARIANT/stage"
+    if [[ "$family" == q4-lite ]]; then
+      for binary in strata strata-q4-lite; do
+        [[ -x "$stage/$binary" ]] || { echo "Missing Qwen4 executable: $stage/$binary" >&2; exit 1; }
+      done
+    fi
     pkgver=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$stage/BUILD.json")
     [[ "$pkgver" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Invalid engine package version in $stage/BUILD.json: $pkgver" >&2; exit 1; }
     python3 "$scripts/prepare_linux_hip_package.py" --stage "$stage" --sdk "$HP"
@@ -60,7 +95,7 @@ case "${BACKEND:?BACKEND is required}" in
     fi
     python3 tools/packaging/package_engine.py --src "$stage" --backend hip --version "$pkgver" \
       --out "$PWD/work-$VARIANT/components/engine" "${arch_args[@]}" \
-      --variant "$VARIANT" --build-id "$COMMIT+rocm" --tree --notes "$notes"
+      --variant "$VARIANT" --build-id "$COMMIT+rocm" --tree "${shape_args[@]}" --notes "$notes"
     ;;
   sycl)
     cd strata
