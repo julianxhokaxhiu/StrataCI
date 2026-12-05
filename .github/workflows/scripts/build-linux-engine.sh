@@ -54,7 +54,11 @@ if "\"libomp*\"" not in text:
     shape_args=()
     if [[ "$family" == q4-lite ]]; then
       shape=q4_lite
-      package_version=""
+      # The upstream recipe checks PKGVER against the standalone runner's source version.
+      package_version=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+      [[ "$package_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
+        echo "Invalid Qwen4 source version: $package_version" >&2; exit 1;
+      }
       shape_args=(--shape "$shape")
     fi
     if [[ -n "${ARCHS:-}" ]]; then

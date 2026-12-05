@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  STRATA_TAG: v0.2.26
+  STRATA_TAG: v0.2.28
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
             platform: linux-x86_64
 
           # Uncomment a target block to enable it; see README.md for new targets.
-          # Upstream 0.2.26's feed covers gfx1150 for Inkling and Hy4; Qwen, Inkling and Ling remain on earlier releases.
+          # Upstream's feed covers gfx1150 for Inkling and Hy4.
           # - id: linux-inkling-hip-gfx1150
           #   os: ubuntu-24.04
           #   family: inkling
