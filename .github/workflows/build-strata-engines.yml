@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  STRATA_TAG: v0.2.28
+  STRATA_TAG: v0.2.29
 
 permissions:
   contents: read

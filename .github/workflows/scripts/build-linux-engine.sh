@@ -50,7 +50,7 @@ if "\"libomp*\"" not in text:
     fi
     jobs=${JOBS:-$(nproc)}
     shape=""
-    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.73}
+    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.77}
     shape_args=()
     if [[ "$family" == q4-lite ]]; then
       shape=q4_lite

@@ -66,7 +66,7 @@ fi
             "BACKEND": "hip", "VARIANT": "gfx1150", "ARCHS": "gfx1150",
             "PLATFORM": "linux-x86_64", "COMMIT": "test-commit", "HP": str(self.root),
             "RUNNER_TEMP": str(self.root), "STRATA_REQUIRED_TUNING_ARCHS": "", "JOBS": "1",
-            "STRATA_QWEN_PACKAGE_VERSION": "0.1.73", "OMIT_Q4": "0",
+            "OMIT_Q4": "0",
         })
 
     def run_build(self, family: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -84,7 +84,7 @@ fi
         self.assertEqual(args[args.index("--shape") + 1], "q4_lite")
         result = self.run_build("qwen")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.73", "gfx1150"])
+        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.77", "gfx1150"])
         self.assertNotIn("--shape", (self.root / "package-args.txt").read_text().splitlines())
 
     def test_qwen4_rejects_missing_source_version(self) -> None:
