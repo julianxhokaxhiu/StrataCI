@@ -132,8 +132,7 @@ class HipPackageTests(unittest.TestCase):
         self.assertTrue({"strata-inkling", "strata-hy4", "strata-q4-lite"} <= patched)
         verify(self.stage)
 
-    def test_qwen4_package_requires_shape_and_both_programs(self) -> None:
-        (self.stage / "strata-q4-lite").write_bytes(b"\x7fELF")
+    def test_qwen4_package_requires_main_route_and_no_standalone(self) -> None:
         metadata = json.loads((self.stage / "BUILD.json").read_text(encoding="utf-8"))
         metadata["version"] = "0.1.74"
         (self.stage / "BUILD.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -141,10 +140,20 @@ class HipPackageTests(unittest.TestCase):
             prepare(self.stage, self.sdk)
         manifest = {"id": "strata-q4-lite", "shape": "q4_lite", "entrypoint": "strata",
                     "archs": ["gfx1150"], "version": "0.1.74",
-                    "files": [{"path": "strata"}, {"path": "strata-q4-lite"}]}
+                    "features": ["strata_on_main"], "files": [{"path": "strata"}]}
         path = self.stage / "engine-component.json"
         path.write_text(json.dumps(manifest), encoding="utf-8")
         verify(self.stage, "q4-lite")
+        manifest["features"] = []
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "does not advertise"):
+            verify(self.stage, "q4-lite")
+        manifest["features"] = ["strata_on_main"]
+        (self.stage / "strata-q4-lite").write_bytes(b"\x7fELF")
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected standalone"):
+            verify(self.stage, "q4-lite")
+        (self.stage / "strata-q4-lite").unlink()
         manifest["files"].pop()
         path.write_text(json.dumps(manifest), encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "Missing Qwen4 program"):

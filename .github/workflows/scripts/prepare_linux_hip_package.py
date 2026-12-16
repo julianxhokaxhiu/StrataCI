@@ -44,10 +44,13 @@ def verify(stage: Path, family: str = "") -> None:
                 or not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version)
                 or tuple(map(int, version.split("."))) < (0, 1, 74)):
             raise RuntimeError("Invalid gfx1150 Qwen4 component metadata")
+        if "strata_on_main" not in manifest.get("features", []):
+            raise RuntimeError("Qwen4 package does not advertise the main engine route")
         files = {entry["path"] for entry in manifest["files"]}
-        for name in ("strata", "strata-q4-lite"):
-            if name not in files or not (stage / name).is_file():
-                raise RuntimeError(f"Missing Qwen4 program in package: {name}")
+        if "strata" not in files or not (stage / "strata").is_file():
+            raise RuntimeError("Missing Qwen4 program in package: strata")
+        if "strata-q4-lite" in files or (stage / "strata-q4-lite").exists():
+            raise RuntimeError("Unexpected standalone Qwen4 program in package")
 
 
 def prepare(stage: Path, sdk: Path) -> None:
