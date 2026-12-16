@@ -84,7 +84,7 @@ fi
         self.assertEqual(args[args.index("--shape") + 1], "q4_lite")
         result = self.run_build("qwen")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.77", "gfx1150"])
+        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.83", "gfx1150"])
         self.assertNotIn("--shape", (self.root / "package-args.txt").read_text().splitlines())
 
     def test_qwen4_rejects_missing_source_version(self) -> None:

@@ -26,7 +26,7 @@ For example:
   platform: linux-x86_64
 ```
 
-Not every family supports every combination. Inkling supports the existing CUDA, HIP, Metal, and SYCL targets; Hy4 supports Linux x86_64 HIP and SYCL; Qwen4 currently supports only the existing experimental Linux HIP target. Unsupported combinations fail explicitly.
+Not every family supports every combination. Inkling supports the existing CUDA, HIP, Metal, and SYCL targets; Hy4 supports Linux x86_64 HIP and SYCL; Qwen4 currently supports only the experimental Linux gfx1150 HIP target. StrataCI's custom Control routes Qwen4 through the main engine and does not build the q4-lite fallback for this target. Unsupported combinations fail explicitly.
 
 Adding a row does not by itself support a new compiler, GPU, or package layout:
 
