@@ -1,0 +1,3 @@
+/.github/workflows/scripts/archive-linux-engine.sh text eol=lf
+/.github/workflows/scripts/build-linux-control.sh text eol=lf
+/.github/workflows/scripts/build-linux-engine.sh text eol=lf

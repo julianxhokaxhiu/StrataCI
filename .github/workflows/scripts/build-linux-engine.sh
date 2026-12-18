@@ -5,7 +5,7 @@ family=${FAMILY:-qwen}
 if [[ "$family" == q4-lite ]]; then
   if [[ "${BACKEND:?BACKEND is required}" != hip || "${PLATFORM:?PLATFORM is required}" != linux-x86_64 ||
         "${VARIANT:-}" != gfx1150 || "${ARCHS:-}" != gfx1150 ]]; then
-    echo "Qwen4 helper supports only Linux x86_64 HIP gfx1150" >&2
+    echo "Qwen4 supports only Linux x86_64 HIP gfx1150" >&2
     exit 1
   fi
 elif [[ "$family" != qwen ]]; then
@@ -49,8 +49,8 @@ if "\"libomp*\"" not in text:
         --expect "$STRATA_REQUIRED_TUNING_ARCHS"
     fi
     jobs=${JOBS:-$(nproc)}
+    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.84}
     shape=""
-    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.83}
     shape_args=()
     if [[ "$family" == q4-lite ]]; then
       shape=q4_lite
@@ -58,16 +58,7 @@ if "\"libomp*\"" not in text:
       [[ "$package_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
         echo "Invalid Qwen4 source version: $package_version" >&2; exit 1;
       }
-      recipe=tools/packaging/build_hip_linux.sh
-      standalone='if [ -z "${VISION_ONLY:-}" ] && [ "${SHAPE:-}" = q4_lite ] && [ -f engine/src/q4lite/CMakeLists.txt ]; then'
-      [[ $(grep -Fxc "$standalone" "$recipe") == 1 ]] || {
-        echo "Unexpected upstream HIP recipe: standalone Qwen4 build rule not found" >&2; exit 1;
-      }
-      sed -i 's|^if \[ -z "${VISION_ONLY:-}" \] && \[ "${SHAPE:-}" = q4_lite \] && \[ -f engine/src/q4lite/CMakeLists.txt \]; then$|if false; then|' "$recipe"
-      if grep -Fqx "$standalone" "$recipe"; then
-        echo "Failed to disable upstream standalone Qwen4 build" >&2; exit 1
-      fi
-      shape_args=(--shape "$shape")
+      shape_args=(--shape "$shape" --min-runtime 0.1.84)
     fi
     if [[ -n "${ARCHS:-}" ]]; then
       VARIANT="${VARIANT:?VARIANT is required}" \
@@ -96,7 +87,7 @@ if "\"libomp*\"" not in text:
     fi
     pkgver=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$stage/BUILD.json")
     [[ "$pkgver" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Invalid engine package version in $stage/BUILD.json: $pkgver" >&2; exit 1; }
-    python3 "$scripts/prepare_linux_hip_package.py" --stage "$stage" --sdk "$HP"
+    python3 "$scripts/prepare_linux_hip_package.py" --stage "$stage" --sdk "$HP" --family "$family"
     arch_list=$(python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["archs"]))' "$stage/BUILD.json")
     arch_args=()
     while IFS= read -r arch; do

@@ -24,19 +24,19 @@ check_control() (
 from strata_control import qwen4_fit as q
 from strata_control import qwen4_family as f
 assert q.engine_pick("hip", "gfx1150:sramecc-:xnack-")["supported"]
-assert q.engine_pick("hip", "gfx1150")["level"] == "compiled"
+assert q.engine_pick("hip", "gfx1150")["level"] == "tested"
 assert q.engine_pick("hip", "gfx1150")["unified"]
 assert f.main_route_default("Compact", "hip", archs=["gfx1150"])
 assert not f.has_q4lite("hip")
 assert f.PACKAGE_PROGRAMS["hip"] == (f.GGUF_PROGRAM,)
-assert f.program_for("Compact", "hip", env={"STRATA_QWEN4_ON_MAIN": "0"}, parallel=2) == f.GGUF_PROGRAM
+assert f.program_for("Compact", "hip", env={}, parallel=2) == f.GGUF_PROGRAM
 assert not q.engine_pick("hip", "gfx1103")["supported"]
 assert not q.engine_pick("hip", "gfx1152")["supported"]
 assert q.engine_pick("hip", "gfx1151")["level"] == "tested"
 '
 )
 check_control "$bundle"
-printf 'Custom StrataCI Control: enables experimental Qwen4 gfx1150 main-engine-only routing; upstream source commit %s\n' "$COMMIT" > "$bundle/STRATACI.txt"
+printf 'StrataCI Control: uses upstream Strata 0.2.34 gfx1150 main-engine routing; upstream source commit %s\n' "$COMMIT" > "$bundle/STRATACI.txt"
 python3 tools/packaging/feed_tool.py pack-control "$bundle" --version "$version" \
   --platform linux-x86_64 --format tar.gz --out "$root/dist" --url-prefix ""
 control="$root/dist/strata-control-$version-linux-x86_64.tar.gz"

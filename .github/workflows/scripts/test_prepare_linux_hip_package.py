@@ -124,52 +124,44 @@ class HipPackageTests(unittest.TestCase):
                 prepare(self.stage, self.sdk)
 
     def test_custom_shape_entrypoints_find_relocated_runtime(self) -> None:
-        for family in ("inkling", "hy4", "q4-lite"):
+        for family in ("inkling", "hy4"):
             (self.stage / f"strata-{family}").write_bytes(b"\x7fELF")
         with patch("prepare_linux_hip_package.subprocess.run") as run:
             prepare(self.stage, self.sdk)
         patched = {Path(call.args[0][-1]).name for call in run.call_args_list}
-        self.assertTrue({"strata-inkling", "strata-hy4", "strata-q4-lite"} <= patched)
+        self.assertTrue({"strata-inkling", "strata-hy4"} <= patched)
         verify(self.stage)
 
-    def test_qwen4_package_requires_main_route_and_no_standalone(self) -> None:
+    def test_qwen4_package_requires_main_program_and_no_standalone(self) -> None:
+        with patch("prepare_linux_hip_package.subprocess.run"):
+            prepare(self.stage, self.sdk)
+        verify(self.stage, "qwen")
+        (self.stage / "strata-q4-lite").write_bytes(b"\x7fELF")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected standalone"):
+            verify(self.stage, "qwen")
+        (self.stage / "strata-q4-lite").unlink()
+        (self.stage / "strata").unlink()
+        with self.assertRaisesRegex(RuntimeError, "Missing main Qwen4"):
+            verify(self.stage, "qwen")
+
+    def test_qwen4_component_metadata_and_runtime(self) -> None:
         metadata = json.loads((self.stage / "BUILD.json").read_text(encoding="utf-8"))
-        metadata["version"] = "0.1.74"
+        metadata["version"] = "0.1.84"
         (self.stage / "BUILD.json").write_text(json.dumps(metadata), encoding="utf-8")
         with patch("prepare_linux_hip_package.subprocess.run"):
             prepare(self.stage, self.sdk)
         manifest = {"id": "strata-q4-lite", "shape": "q4_lite", "entrypoint": "strata",
-                    "archs": ["gfx1150"], "version": "0.1.74",
+                    "archs": ["gfx1150"], "version": "0.1.84", "min_runtime": "0.1.84",
                     "features": ["strata_on_main"], "files": [{"path": "strata"}]}
         path = self.stage / "engine-component.json"
         path.write_text(json.dumps(manifest), encoding="utf-8")
         verify(self.stage, "q4-lite")
-        manifest["features"] = []
-        path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "does not advertise"):
-            verify(self.stage, "q4-lite")
-        manifest["features"] = ["strata_on_main"]
-        (self.stage / "strata-q4-lite").write_bytes(b"\x7fELF")
-        path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "Unexpected standalone"):
-            verify(self.stage, "q4-lite")
-        (self.stage / "strata-q4-lite").unlink()
-        manifest["files"].pop()
-        path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "Missing Qwen4 program"):
-            verify(self.stage, "q4-lite")
-        manifest["shape"] = "wrong"
-        path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "Invalid gfx1150 Qwen4 component metadata"):
-            verify(self.stage, "q4-lite")
-        manifest["shape"] = "q4_lite"
-        manifest["version"] = "0.1.73"
-        metadata = json.loads((self.stage / "BUILD.json").read_text(encoding="utf-8"))
-        metadata["version"] = "0.1.73"
-        (self.stage / "BUILD.json").write_text(json.dumps(metadata), encoding="utf-8")
-        path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "Invalid gfx1150 Qwen4 component metadata"):
-            verify(self.stage, "q4-lite")
+        for field, value in (("id", "strata"), ("shape", "flash_next"), ("min_runtime", "0.1.83"),
+                             ("features", []), ("files", [])):
+            bad = {**manifest, field: value}
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                verify(self.stage, "q4-lite")
 
 
 if __name__ == "__main__":

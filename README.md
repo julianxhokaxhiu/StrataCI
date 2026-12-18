@@ -26,7 +26,7 @@ For example:
   platform: linux-x86_64
 ```
 
-Not every family supports every combination. Inkling supports the existing CUDA, HIP, Metal, and SYCL targets; Hy4 supports Linux x86_64 HIP and SYCL; Qwen4 currently supports only the experimental Linux gfx1150 HIP target. Qwen4 uses a separate `q4_lite` geometry build of `strata`, packaged as the `strata-q4-lite` component alongside the Flash-Next engine. It does not contain the old standalone `strata-q4-lite` executable. StrataCI's custom Control routes Qwen4 to the main engine; integrations must select the Qwen4 component for Qwen4 models. Unsupported combinations fail explicitly.
+Not every family supports every combination. Inkling supports the existing CUDA, HIP, Metal, and SYCL targets; Hy4 supports Linux x86_64 HIP and SYCL; Qwen4 supports Linux x86_64 HIP gfx1150. Qwen4 requires a separate `q4_lite` geometry build of `strata`, packaged as the `strata-q4-lite` component alongside the Flash-Next engine. It does not contain the old standalone `strata-q4-lite` executable. Qwen4 users must install the Qwen4 component and Control 0.1.84 or newer. Unsupported combinations fail explicitly.
 
 Adding a row does not by itself support a new compiler, GPU, or package layout:
 
