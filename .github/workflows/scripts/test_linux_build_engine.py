@@ -24,11 +24,18 @@ class LinuxBuildRoutingTests(unittest.TestCase):
         packaging.mkdir(parents=True)
         engine = self.root / "strata" / "engine"
         engine.mkdir()
-        (engine / "CMakeLists.txt").write_text("project(strata VERSION 0.1.84 LANGUAGES CXX)\n")
+        (engine / "CMakeLists.txt").write_text("project(strata VERSION 0.1.99 LANGUAGES CXX)\n")
         (packaging / "build_hip_linux.sh").write_text(
             """#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$SHAPE" "$PKGVER" "$ARCHS" > ../build-env.txt
+printf '%s\\n' "${STRATA_CMAKE_EXTRA:-}" > ../cmake-extra.txt
+if [[ "${BUILD_FAIL:-}" == 1 ]]; then
+  mkdir -p "work-$VARIANT"
+  printf '%s\\n' 'engine built rc=1' > "work-$VARIANT/build.status"
+  printf '%s\\n' 'compiler diagnostic' > "work-$VARIANT/build.log"
+  exit 42
+fi
 mkdir -p "work-$VARIANT/stage"
 printf '#!/bin/sh\\necho %s\\n' "${GEOMETRY:-q4_lite}" > "work-$VARIANT/stage/strata"
 chmod +x "work-$VARIANT/stage/strata"
@@ -43,7 +50,7 @@ set -eu
 if [[ "$1" == -c ]]; then
   case "$2" in
     *'["archs"]'*) printf '%s\\n' gfx1150 ;;
-    *'["version"]'*) printf '%s\\n' 0.1.84 ;;
+    *'["version"]'*) printf '%s\\n' 0.1.99 ;;
     *'["id"]'*) printf '%s\\n' "${COMPONENT:-strata}" ;;
   esac
 elif [[ "$1" == tools/packaging/package_engine.py ]]; then
@@ -52,11 +59,22 @@ elif [[ "$1" == .github/workflows/scripts/prepare_linux_hip_package.py ]]; then
   printf '%s\\n' "$@" > archive-prepare.txt
 elif [[ "$1" == strata/tools/packaging/binary_deps.py ]]; then
   printf '%s\\n' "$@" > archive-deps.txt
+elif [[ "$1" == strata/tools/packaging/hip_runtime_check.py ]]; then
+  printf '%s\\n' "$@" > archive-runtime.txt
+elif [[ "$1" == strata/tools/packaging/*/verify_pkg.py ]]; then
+  printf '%s\\n' "$@" > archive-family.txt
+  (cd "$2" && "$2/strata-$FAMILY" --version)
+elif [[ "$1" == */patch_gfx1150_prompt.py ]]; then
+  printf '%s\\n' "$@" > ../patch-args.txt
+elif [[ "$1" == */install_gfx1150_spill_baseline.py ]]; then
+  printf '%s\\n' "$@" > ../spill-baseline-args.txt
 fi
 """, encoding="utf-8"
         )
         python.chmod(0o755)
         self.env = os.environ.copy()
+        self.env.pop("HIP_LTO_PARTITIONS", None)
+        self.env.pop("STRATA_CMAKE_EXTRA", None)
         self.env.update({
             "PATH": str(tools) + os.pathsep + self.env["PATH"],
             "BACKEND": "hip", "VARIANT": "gfx1150", "ARCHS": "gfx1150",
@@ -71,10 +89,10 @@ fi
             text=True, capture_output=True,
         )
 
-    def test_qwen4_builds_main_engine_only(self) -> None:
+    def test_qwen_uses_source_version_and_builds_main_engine_only(self) -> None:
         result = self.run_build("qwen")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.84", "gfx1150"])
+        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["", "0.1.99", "gfx1150"])
         args = (self.root / "package-args.txt").read_text().splitlines()
         self.assertNotIn("--shape", args)
         self.assertFalse((self.root / "strata" / "work-gfx1150" / "stage" / "strata-q4-lite").exists())
@@ -82,10 +100,47 @@ fi
     def test_q4lite_builds_geometry_with_minimum_runtime(self) -> None:
         result = self.run_build("q4-lite")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["q4_lite", "0.1.84", "gfx1150"])
+        self.assertEqual((self.root / "build-env.txt").read_text().splitlines(), ["q4_lite", "0.1.99", "gfx1150"])
         args = (self.root / "package-args.txt").read_text().splitlines()
         self.assertEqual(args[args.index("--shape") + 1], "q4_lite")
         self.assertEqual(args[args.index("--min-runtime") + 1], "0.1.84")
+
+    def test_invalid_engine_source_version_is_rejected(self) -> None:
+        (self.root / "strata/engine/CMakeLists.txt").write_text("project(strata LANGUAGES CXX)\n")
+        result = self.run_build("qwen")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid engine source version", result.stderr)
+        self.assertFalse((self.root / "build-env.txt").exists())
+
+    def test_failed_hip_build_reports_upstream_logs(self) -> None:
+        result = self.run_build("qwen", BUILD_FAIL="1")
+        self.assertEqual(result.returncode, 42)
+        self.assertIn("engine built rc=1", result.stderr)
+        self.assertIn("compiler diagnostic", result.stderr)
+
+    def test_gfx1150_enables_prompt_patch_and_lto_with_overrides(self) -> None:
+        for family, lto in (("qwen", "auto"), ("qwen", "0"), ("q4-lite", "4")):
+            with self.subTest(family=family, lto=lto):
+                result = self.run_build(family, HIP_LTO_PARTITIONS=lto, STRATA_CMAKE_EXTRA="-DOTHER=ON")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.root / "cmake-extra.txt").read_text().strip(),
+                                 f"-DOTHER=ON -DSTRATA_HIP_LTO_PARTITIONS={lto}")
+                self.assertIn("engine/src/core/arch_defaults.cpp", (self.root / "patch-args.txt").read_text())
+                self.assertIn(family, (self.root / "spill-baseline-args.txt").read_text().splitlines())
+
+    def test_gfx1150_lto_defaults_to_auto(self) -> None:
+        result = self.run_build("qwen")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "cmake-extra.txt").read_text().strip(),
+                         "-DSTRATA_HIP_LTO_PARTITIONS=auto")
+
+    def test_invalid_or_duplicate_lto_configuration_fails(self) -> None:
+        for env in ({"HIP_LTO_PARTITIONS": "bad"},
+                    {"STRATA_CMAKE_EXTRA": "-DSTRATA_HIP_LTO_PARTITIONS=4"}):
+            with self.subTest(env=env):
+                result = self.run_build("qwen", **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.root / "build-env.txt").exists())
 
     def test_q4lite_rejects_wrong_geometry_and_architecture(self) -> None:
         result = self.run_build("q4-lite", GEOMETRY="flash_next")
@@ -112,11 +167,32 @@ fi
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("q4-lite", (self.root / "archive-prepare.txt").read_text().splitlines())
         self.assertTrue((self.root / "archive-deps.txt").is_file())
+        self.assertTrue((self.root / "archive-runtime.txt").is_file())
         archive = self.root / "dist" / "strata-q4-lite-0.1.84-linux-x86_64-hip-gfx1150.tar.gz"
         with tarfile.open(archive, "r:gz") as tar:
             names = {name.removeprefix("./") for name in tar.getnames()}
         self.assertIn("strata", names)
         self.assertNotIn("strata-q4-lite", names)
+
+    def test_dedicated_archives_run_family_runtime_and_dependency_checks(self) -> None:
+        for family in ("nemochonk", "glimmer", "dsv41"):
+            with self.subTest(family=family):
+                package = self.root / "strata" / f"out-engine-{family}" / "0.1.98-linux-x86_64-hip-gfx1150"
+                package.mkdir(parents=True)
+                executable = package / f"strata-{family}"
+                executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                executable.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", ".github/workflows/scripts/archive-linux-engine.sh"],
+                    cwd=self.root, env={**self.env, "FAMILY": family, "COMPONENT": f"strata-{family}"},
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((self.root / "archive-runtime.txt").is_file())
+                self.assertTrue((self.root / "archive-deps.txt").is_file())
+                self.assertIn(f"/{family}/verify_pkg.py", (self.root / "archive-family.txt").read_text())
+                archive = self.root / "dist" / f"strata-{family}-0.1.98-linux-x86_64-hip-gfx1150.tar.gz"
+                self.assertTrue(archive.is_file())
 
 
 if __name__ == "__main__":

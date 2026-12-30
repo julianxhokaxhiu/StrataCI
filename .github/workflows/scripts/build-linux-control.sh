@@ -36,7 +36,7 @@ assert q.engine_pick("hip", "gfx1151")["level"] == "tested"
 '
 )
 check_control "$bundle"
-printf 'StrataCI Control: uses upstream Strata 0.2.34 gfx1150 main-engine routing; upstream source commit %s\n' "$COMMIT" > "$bundle/STRATACI.txt"
+printf 'StrataCI Control: uses upstream Strata %s gfx1150 main-engine routing; upstream source commit %s\n' "${STRATA_TAG:?STRATA_TAG is required}" "$COMMIT" > "$bundle/STRATACI.txt"
 python3 tools/packaging/feed_tool.py pack-control "$bundle" --version "$version" \
   --platform linux-x86_64 --format tar.gz --out "$root/dist" --url-prefix ""
 control="$root/dist/strata-control-$version-linux-x86_64.tar.gz"

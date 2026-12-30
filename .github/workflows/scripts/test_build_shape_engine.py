@@ -9,6 +9,86 @@ import build_shape_engine as build
 
 
 class ShapeBuildTests(unittest.TestCase):
+    def test_dedicated_hip_uses_upstream_plan_and_requested_sdk(self) -> None:
+        for family in ("nemochonk", "glimmer", "dsv41"):
+            with self.subTest(family=family):
+                plan = {
+                    "configure": ["cmake", "-DNC_HIP_ARCH=gfx1150"],
+                    "build": ["cmake", "--build", "build", "--target",
+                              "ncx" if family == "nemochonk" else f"strata-{family}"],
+                    "program": f"strata-{family}",
+                    "build_json": {"build_id": "0123456789ab+rocm-x86_64"},
+                }
+                result = build.subprocess.CompletedProcess([], 0, json.dumps(plan))
+                with patch.dict(os.environ, {"COMMIT": "0123456789abcdef", "JOBS": "2"}), \
+                        patch("build_shape_engine.subprocess.run", return_value=result) as process, \
+                        patch("build_shape_engine.run") as run:
+                    binary, metadata = build.build_dedicated_hip(
+                        Path("source"), Path("build"), Path("sdk"), family, ["gfx1150"], "0.1.98"
+                    )
+                    self.assertEqual(os.environ["HIP_PLATFORM"], "amd")
+                command = process.call_args.args[0]
+                self.assertIn(f"tools/packaging/{family}/build.py", command[1])
+                self.assertEqual(command[command.index("--hip-archs") + 1], "gfx1150")
+                self.assertEqual(command[command.index("--version") + 1], "0.1.98")
+                self.assertEqual(command[command.index("--commit") + 1], "0123456789ab")
+                self.assertIn("--dry-run", command)
+                configure = run.call_args_list[0].args[0]
+                self.assertIn("-DCMAKE_HIP_COMPILER=" + str(Path("sdk/llvm/bin/clang++")), configure)
+                self.assertIn("-DCMAKE_PREFIX_PATH=sdk", configure)
+                self.assertEqual(run.call_args_list[1].args[0], plan["build"])
+                self.assertEqual(binary, Path("build") / f"strata-{family}")
+                self.assertEqual(metadata, plan["build_json"])
+
+    def test_dedicated_packages_keep_notices_identity_and_required_blas_data(self) -> None:
+        for family in ("nemochonk", "glimmer", "dsv41"):
+            with self.subTest(family=family), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "engine").mkdir()
+                (root / "engine/CMakeLists.txt").write_text("project(strata VERSION 0.1.98)")
+                packaging = root / "tools/packaging" / family
+                packaging.mkdir(parents=True)
+                (packaging / f"NOTICE-{family}.txt").write_text("upstream notice")
+                binary = root / f"strata-{family}"
+                binary.write_bytes(b"binary")
+                build_id = "0123456789ab+rocm-x86_64"
+                env = {"FAMILY": family, "BACKEND": "hip", "PLATFORM": "linux-x86_64",
+                       "VARIANT": "gfx1150", "ARCHS": "gfx1150", "HP": str(root / "sdk"),
+                       "COMMIT": "0123456789abcdef"}
+                with patch.dict(os.environ, env), patch("build_shape_engine.Path.resolve", return_value=root), \
+                        patch("build_shape_engine.build_dedicated_hip",
+                              return_value=(binary, {"build_id": build_id})), \
+                        patch("build_shape_engine.prepare") as prepare, patch("build_shape_engine.run") as run:
+                    build.main()
+                stage = root / f"stage-{family}"
+                metadata = json.loads((stage / "BUILD.json").read_text())
+                self.assertEqual(metadata["archs"], ["gfx1150"])
+                self.assertEqual(metadata["build_id"], build_id)
+                self.assertEqual((stage / "licenses" / f"NOTICE-{family}.txt").read_text(), "upstream notice")
+                self.assertEqual((stage / f"strata-{family}").read_bytes(), b"binary")
+                collect = run.call_args_list[0].args[0]
+                if family == "glimmer":
+                    self.assertNotIn("--data", collect)
+                else:
+                    self.assertIn(f"{root}/lib/rocblas/library=rocblas/library", collect)
+                    self.assertEqual(collect[collect.index("--data-arch") + 1], "gfx1150")
+                prepare.assert_called_once_with(stage, root)
+                package = run.call_args_list[-1].args[0]
+                self.assertEqual(package[package.index("--build-id") + 1], build_id)
+                self.assertEqual(package[package.index("--shape") + 1], family)
+                self.assertEqual(package[package.index("--variant") + 1], "gfx1150")
+
+    def test_dedicated_runners_reject_unsupported_targets_before_build(self) -> None:
+        for family in ("nemochonk", "glimmer", "dsv41"):
+            for override in ({"BACKEND": "cuda"}, {"ARCHS": "gfx1151"}, {"PLATFORM": "windows-x86_64"}):
+                env = {"FAMILY": family, "BACKEND": "hip", "PLATFORM": "linux-x86_64",
+                       "VARIANT": "gfx1150", "ARCHS": "gfx1150", **override}
+                with self.subTest(family=family, override=override), patch.dict(os.environ, env), \
+                        patch("build_shape_engine.run") as run:
+                    with self.assertRaisesRegex(ValueError, "only Linux x86_64 HIP gfx1150"):
+                        build.main()
+                run.assert_not_called()
+
     def test_inkling_hip_uses_only_requested_gpu_architectures(self) -> None:
         with patch("build_shape_engine.run") as run:
             binary = build.build_inkling(

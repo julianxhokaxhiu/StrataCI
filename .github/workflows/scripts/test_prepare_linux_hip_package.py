@@ -124,12 +124,13 @@ class HipPackageTests(unittest.TestCase):
                 prepare(self.stage, self.sdk)
 
     def test_custom_shape_entrypoints_find_relocated_runtime(self) -> None:
-        for family in ("inkling", "hy4"):
+        families = ("inkling", "hy4", "nemochonk", "glimmer", "dsv41")
+        for family in families:
             (self.stage / f"strata-{family}").write_bytes(b"\x7fELF")
         with patch("prepare_linux_hip_package.subprocess.run") as run:
             prepare(self.stage, self.sdk)
         patched = {Path(call.args[0][-1]).name for call in run.call_args_list}
-        self.assertTrue({"strata-inkling", "strata-hy4"} <= patched)
+        self.assertTrue({f"strata-{family}" for family in families} <= patched)
         verify(self.stage)
 
     def test_qwen4_package_requires_main_program_and_no_standalone(self) -> None:

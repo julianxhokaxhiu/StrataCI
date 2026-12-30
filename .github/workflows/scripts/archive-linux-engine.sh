@@ -20,10 +20,14 @@ python3 strata/tools/packaging/package_engine.py --verify "$package"
 
 if [[ "$BACKEND" == hip ]]; then
   python3 .github/workflows/scripts/prepare_linux_hip_package.py --stage "$package" --verify --family "${FAMILY:-qwen}"
-fi
-if [[ "${FAMILY:-qwen}" == q4-lite ]]; then
+  python3 strata/tools/packaging/hip_runtime_check.py "$package"
   python3 strata/tools/packaging/binary_deps.py "$package"
 fi
+case "${FAMILY:-qwen}" in
+  nemochonk|glimmer|dsv41)
+    python3 "strata/tools/packaging/$FAMILY/verify_pkg.py" "$(cd "$package" && pwd -P)"
+    ;;
+esac
 if [[ "$BACKEND" == hip && ( "${FAMILY:-qwen}" == qwen || "${FAMILY:-qwen}" == q4-lite ) ]]; then
   lt_version=$(sed -n 's/.*"hipblaslt_version":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$package/BUILD.json")
   [[ "$lt_version" == "${STRATA_HIPBLASLT_VERSION:?ROCm toolchain setup must run before archiving}" ]] || {

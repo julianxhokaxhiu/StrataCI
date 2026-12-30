@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and package upstream's standalone Inkling and Hy4 runners."""
+"""Build and package upstream's standalone model-family runners."""
 
 import json
 import os
@@ -22,6 +22,7 @@ HIP_ARCHS = {
     "rdna3": ["gfx1100", "gfx1101", "gfx1102", "gfx1103", "gfx1150"],
     "rx9070": ["gfx1200", "gfx1201"],
 }
+DEDICATED_HIP_FAMILIES = ("nemochonk", "glimmer", "dsv41")
 
 
 def architectures(backend: str, variant: str, platform: str) -> list[str]:
@@ -44,6 +45,33 @@ def architectures(backend: str, variant: str, platform: str) -> list[str]:
 def run(args: list[str], root: Path) -> None:
     print("+ " + subprocess.list2cmdline(args), flush=True)
     subprocess.run(args, cwd=root, check=True)
+
+
+def build_dedicated_hip(root: Path, build: Path, sdk: Path, family: str,
+                        archs: list[str], version: str) -> tuple[Path, dict]:
+    # Reuse upstream's target selection (notably NemoChonk's ncx pack runtime).
+    os.environ.update({"HIP_PLATFORM": "amd", "ROCM_PATH": str(sdk), "HIP_PATH": str(sdk)})
+    result = subprocess.run([
+        sys.executable, str(root / f"tools/packaging/{family}/build.py"),
+        "--backend", "hip", "--platform", "linux-x86_64",
+        "--hip-archs", ";".join(archs), "--version", version,
+        "--commit", os.environ["COMMIT"][:12], "--build-dir", str(build),
+        "--jobs", os.environ.get("JOBS", str(os.cpu_count() or 2)), "--dry-run",
+    ], cwd=root, check=True, stdout=subprocess.PIPE, text=True)
+    plan = json.loads(result.stdout)
+    prefix = str(sdk)
+    if (sdk / "lib/rocm_sysdeps").is_dir():
+        prefix += ";" + str(sdk / "lib/rocm_sysdeps")
+    run(plan["configure"] + [
+        f"-DCMAKE_C_COMPILER={sdk / 'llvm/bin/clang'}",
+        f"-DCMAKE_CXX_COMPILER={sdk / 'llvm/bin/clang++'}",
+        f"-DCMAKE_HIP_COMPILER={sdk / 'llvm/bin/clang++'}",
+        f"-DCMAKE_HIP_COMPILER_ROCM_ROOT={sdk}",
+        f"-DCMAKE_PREFIX_PATH={prefix}",
+        f"-DCMAKE_HIP_FLAGS=--rocm-path={sdk} --rocm-device-lib-path={sdk / 'lib/llvm/amdgcn/bitcode'}",
+    ], root)
+    run(plan["build"], root)
+    return build / plan["program"], plan["build_json"]
 
 
 def build_inkling(root: Path, build: Path, backend: str, archs: list[str],
@@ -131,8 +159,12 @@ def main() -> None:
     backend = os.environ["BACKEND"]
     platform = os.environ["PLATFORM"]
     variant = os.environ.get("VARIANT", "")
-    if family not in ("inkling", "hy4"):
+    if family not in ("inkling", "hy4", *DEDICATED_HIP_FAMILIES):
         raise ValueError(f"Unsupported engine family: {family}")
+    if family in DEDICATED_HIP_FAMILIES and (
+            backend != "hip" or platform != "linux-x86_64"
+            or variant != "gfx1150" or os.environ.get("ARCHS") != "gfx1150"):
+        raise ValueError(f"{family} supports only Linux x86_64 HIP gfx1150")
     if family == "hy4" and (platform != "linux-x86_64" or backend not in ("hip", "sycl")):
         raise ValueError("Hy4 helper supports Linux x86_64 HIP and SYCL")
     version_file = root / ("engine/src/hy4flash/run/hy4_main.hip.cpp" if family == "hy4" and backend == "hip"
@@ -148,7 +180,16 @@ def main() -> None:
     stage = root / f"stage-{family}"
     build.mkdir()
     stage.mkdir()
-    if family == "inkling":
+    metadata = {}
+    if family in DEDICATED_HIP_FAMILIES:
+        if sdk is None:
+            raise ValueError("HIP requires HP")
+        binary, metadata = build_dedicated_hip(root, build, sdk, family, archs, version)
+        shape = family
+        licenses = stage / "licenses"
+        licenses.mkdir()
+        shutil.copy2(root / f"tools/packaging/{family}/NOTICE-{family}.txt", licenses)
+    elif family == "inkling":
         binary = build_inkling(root, build, backend, archs, platform, sdk)
         shape = "inkling2"
     elif backend == "hip":
@@ -162,8 +203,9 @@ def main() -> None:
     entry = f"strata-{family}" + (".exe" if platform.startswith("windows") else "")
     shutil.copy2(binary, stage / entry)
     (stage / "BUILD.json").write_text(json.dumps({
+        **metadata,
         "version": version, "archs": archs, "shape": shape,
-        "source": os.environ["COMMIT"], "portable": True, "vision": "builtin",
+        "variant": variant, "source": os.environ["COMMIT"], "portable": True, "vision": "builtin",
     }) + "\n", encoding="utf-8")
     if platform.startswith("linux"):
         collect = [sys.executable, "tools/packaging/collect_libs.py", "--binary", str(stage / entry),
@@ -173,6 +215,10 @@ def main() -> None:
                         "--also", "libamd_comgr.so*", "--also", "libhiprtc*.so*"]
             if (sdk / "lib/rocm_sysdeps/lib").is_dir():
                 collect += ["--search", str(sdk / "lib/rocm_sysdeps/lib")]
+            if family in ("nemochonk", "dsv41"):
+                collect += ["--data-arch", ",".join(archs)]
+                for library in ("rocblas", "hipblaslt"):
+                    collect += ["--data", f"{sdk}/lib/{library}/library={library}/library"]
         elif backend == "cuda":
             collect += ["--search", "/usr/local/cuda/lib64", "--also", "libcublasLt.so*"]
         else:
@@ -190,7 +236,7 @@ def main() -> None:
         sys.executable, "tools/packaging/package_engine.py", "--src", str(stage),
         "--backend", backend, "--version", version, "--platform", platform,
         "--out", str(root / f"out-engine-{family}"), "--shape", shape,
-        "--build-id", os.environ["COMMIT"], "--tree",
+        "--build-id", metadata.get("build_id", os.environ["COMMIT"]), "--tree",
     ]
     if variant:
         package += ["--variant", variant]

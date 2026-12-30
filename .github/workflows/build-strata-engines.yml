@@ -2,9 +2,15 @@ name: Build Strata engines
 
 on:
   workflow_dispatch:
+    inputs:
+      hip_lto:
+        description: HIP LTO for gfx1150 main-engine builds (auto or disabled)
+        type: choice
+        options: ["auto", "0"]
+        default: "auto"
 
 env:
-  STRATA_TAG: v0.2.34
+  STRATA_TAG: v0.2.47
 
 permissions:
   contents: read
@@ -28,6 +34,27 @@ jobs:
           - id: linux-qwen4-main-hip-gfx1150
             os: ubuntu-24.04
             family: q4-lite
+            backend: hip
+            variant: gfx1150
+            archs: gfx1150
+            platform: linux-x86_64
+          - id: linux-nemochonk-hip-gfx1150
+            os: ubuntu-24.04
+            family: nemochonk
+            backend: hip
+            variant: gfx1150
+            archs: gfx1150
+            platform: linux-x86_64
+          - id: linux-glimmer-hip-gfx1150
+            os: ubuntu-24.04
+            family: glimmer
+            backend: hip
+            variant: gfx1150
+            archs: gfx1150
+            platform: linux-x86_64
+          - id: linux-dsv41-hip-gfx1150
+            os: ubuntu-24.04
+            family: dsv41
             backend: hip
             variant: gfx1150
             archs: gfx1150
@@ -205,6 +232,7 @@ jobs:
         run: ./.github/workflows/scripts/install-oneapi.sh
 
       - name: Build Linux engine package
+        id: build_linux_engine
         if: runner.os == 'Linux'
         env:
           FAMILY: ${{ matrix.family || 'qwen' }}
@@ -213,7 +241,27 @@ jobs:
           ARCHS: ${{ matrix.archs }}
           COMMIT: ${{ steps.source.outputs.commit }}
           PLATFORM: ${{ matrix.platform }}
+          HIP_LTO_PARTITIONS: ${{ inputs.hip_lto }}
         run: ./.github/workflows/scripts/build-linux-engine.sh
+
+      - name: Upload failed HIP build diagnostics
+        if: failure() && steps.build_linux_engine.outcome == 'failure' && matrix.backend == 'hip' && (matrix.family == 'qwen' || matrix.family == 'q4-lite' || !matrix.family)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hip-build-logs-${{ matrix.id }}
+          path: |
+            strata/work-${{ matrix.variant }}/build.status
+            strata/work-${{ matrix.variant }}/*.log
+          if-no-files-found: warn
+
+      - name: Test gfx1150 prompt defaults
+        if: runner.os == 'Linux' && matrix.backend == 'hip' && matrix.variant == 'gfx1150' && matrix.archs == 'gfx1150' && (matrix.family == 'qwen' || matrix.family == 'q4-lite')
+        shell: bash
+        run: |
+          c++ -std=c++20 -DSTRATA_HIP_GFX1150=1 -I strata/engine/include \
+            strata/engine/src/core/arch_defaults.cpp .github/workflows/scripts/test_gfx1150_prompt.cpp \
+            -o "$RUNNER_TEMP/test-gfx1150-prompt"
+          "$RUNNER_TEMP/test-gfx1150-prompt"
 
       - name: Archive Linux engine package
         if: runner.os == 'Linux'

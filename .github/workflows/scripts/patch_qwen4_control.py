@@ -10,7 +10,7 @@ GFX1150_ROW = 'gfx1150'
 def patch(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     if text.count(DENY) != 1 or GFX1150_ROW not in text:
-        raise RuntimeError("Unexpected upstream Qwen4 control source: Strata 0.2.34 gfx1150 route not found")
+        raise RuntimeError("Unexpected upstream Qwen4 control source: gfx1150 route not found")
     family_path = path.with_name("qwen4_family.py")
     family_text = family_path.read_text(encoding="utf-8")
     if 'Q4LITE_BACKENDS: tuple = ()' not in family_text:

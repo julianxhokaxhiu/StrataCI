@@ -30,17 +30,23 @@ case "${BACKEND:?BACKEND is required}" in
   hip)
     scripts="$PWD/.github/workflows/scripts"
     cd strata
-    python3 -c '
-from pathlib import Path
-path = Path("tools/packaging/lib_notices.py")
-text = path.read_text(encoding="utf-8")
-needle = "\"libllvm*\", \"libclang-cpp*\""
-if "\"libomp*\"" not in text:
-    if needle not in text:
-        raise SystemExit("Unexpected upstream lib_notices.py: LLVM library rule not found")
-    text = text.replace(needle, needle + ", \"libomp*\"", 1)
-    path.write_text(text, encoding="utf-8")
-'
+    custom_gfx1150=0
+    if [[ "${VARIANT:-}" == gfx1150 && "${ARCHS:-}" == gfx1150 ]]; then
+      custom_gfx1150=1
+      lto=${HIP_LTO_PARTITIONS:-auto}
+      if [[ ! "$lto" =~ ^(auto|0|[1-9][0-9]*)$ ]]; then
+        echo "Invalid HIP_LTO_PARTITIONS: $lto" >&2
+        exit 1
+      fi
+      if [[ " ${STRATA_CMAKE_EXTRA:-} " == *" -DSTRATA_HIP_LTO_PARTITIONS"* ]]; then
+        echo "Set HIP_LTO_PARTITIONS instead of STRATA_CMAKE_EXTRA for HIP LTO" >&2
+        exit 1
+      fi
+      python3 "$scripts/patch_gfx1150_prompt.py" engine/src/core/arch_defaults.cpp
+      python3 "$scripts/install_gfx1150_spill_baseline.py" tools/hip_spill_baseline.json \
+        "${HP:?HP is required}/llvm/bin/clang++" "$family" "${COMMIT:?COMMIT is required}"
+      export STRATA_CMAKE_EXTRA="${STRATA_CMAKE_EXTRA:+$STRATA_CMAKE_EXTRA }-DSTRATA_HIP_LTO_PARTITIONS=$lto"
+    fi
     if [[ -n "${STRATA_REQUIRED_TUNING_ARCHS?ROCm toolchain setup must run before the HIP build}" ]]; then
       mkdir -p "$RUNNER_TEMP/strata-tuning-check"
       python3 tools/packaging/stage_tuning.py \
@@ -49,17 +55,29 @@ if "\"libomp*\"" not in text:
         --expect "$STRATA_REQUIRED_TUNING_ARCHS"
     fi
     jobs=${JOBS:-$(nproc)}
-    package_version=${STRATA_QWEN_PACKAGE_VERSION:-0.1.84}
+    package_version=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
+    [[ "$package_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
+      echo "Invalid engine source version: $package_version" >&2; exit 1;
+    }
     shape=""
     shape_args=()
     if [[ "$family" == q4-lite ]]; then
       shape=q4_lite
-      package_version=$(sed -n 's/^[[:space:]]*project([^)]*VERSION[[:space:]]*\([0-9][0-9.]*\).*/\1/p' engine/CMakeLists.txt | head -1)
-      [[ "$package_version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
-        echo "Invalid Qwen4 source version: $package_version" >&2; exit 1;
-      }
       shape_args=(--shape "$shape" --min-runtime 0.1.84)
     fi
+    report_hip_failure() {
+      local rc=$? file
+      if (( rc != 0 )); then
+        echo "HIP build failed (exit $rc); upstream diagnostics:" >&2
+        for file in build.status cfg.log build.log spills.log cfg-vision.log build-vision.log cfg-vision-hip.log build-vision-hip.log collect.log; do
+          if [[ -f "work-$VARIANT/$file" ]]; then
+            echo "=== $file (last 80 lines) ===" >&2
+            tail -n 80 "work-$VARIANT/$file" >&2
+          fi
+        done
+      fi
+    }
+    trap report_hip_failure EXIT
     if [[ -n "${ARCHS:-}" ]]; then
       VARIANT="${VARIANT:?VARIANT is required}" \
         ARCHS="$ARCHS" \
@@ -78,6 +96,7 @@ if "\"libomp*\"" not in text:
         NO_PACKAGE=1 \
         bash tools/packaging/build_hip_linux.sh
     fi
+    trap - EXIT
     stage="$PWD/work-$VARIANT/stage"
     if [[ "$family" == q4-lite ]]; then
       [[ -x "$stage/strata" ]] || { echo "Missing Qwen4 executable: $stage/strata" >&2; exit 1; }
@@ -94,6 +113,9 @@ if "\"libomp*\"" not in text:
       arch_args+=(--arch "$arch")
     done <<< "$arch_list"
     notes="AMD $VARIANT build: engine, CPU picture reader, GPU picture reader"
+    if [[ "$custom_gfx1150" == 1 ]]; then
+      notes+="; StrataCI Linux gfx1150 integrated GPU prompt defaults enabled (unvalidated; STRATA_IGPU_PROMPT_SET=0 disables); HIP LTO partitions=$lto"
+    fi
     if [[ "$VARIANT" == rx6000 ]]; then
       notes+=" (built, not tested on a real RX 6000 card)"
     fi
