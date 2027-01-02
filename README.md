@@ -2,7 +2,7 @@
 
 StrataCI builds engine packages from [Strata](https://github.com/Niko1221/Strata) and publishes them to a GitHub Release. Run **Build Strata engines** from the Actions tab; `STRATA_TAG` selects the upstream checkout and release tag.
 
-The workflow targets **Strata v0.2.47 (engine / Control 0.1.99)**. It builds Linux x86_64 HIP packages specifically for the **Radeon 890M / 880M (gfx1150)**:
+The workflow targets **Strata v0.2.49 (engine / Control 0.1.101)**. It builds Linux x86_64 HIP packages specifically for the **Radeon 890M / 880M (gfx1150)**:
 
 | Family | Component | Build |
 | --- | --- | --- |
@@ -14,6 +14,8 @@ The workflow targets **Strata v0.2.47 (engine / Control 0.1.99)**. It builds Lin
 
 Reviewing the changes from v0.2.34 through v0.2.46 identified NemoChonk (v0.2.35), Muse-Glimmer (v0.2.38), and the unified DeepSeek V4.1 engine (v0.2.39) as the new dedicated engines. Inkling, Hy4, and Ling-3.2 already have gfx1150 packages in the upstream feed; use those packages rather than building them here. The v0.2.46 feed also lists gfx1150 in the other families' multi-architecture packages; these custom builds use a gfx1150-specific SDK and architecture list instead.
 
+Upstream v0.2.48 and v0.2.49 update the existing engines and Control, including Qwen4 and NemoChonk stability fixes and Glimmer improvements. They do not add another engine family to this matrix. Inkling's optional RDNA2 builds now bundle rocBLAS as required by v0.2.49.
+
 The new runners reuse upstream's build plans, including NemoChonk's `ncx` target rather than its older GGUF-only runner. Packages retain the required ROCm kernel payloads, runtime libraries, and notices. Publishing verifies runtime dependencies, upstream's broken-runtime guard, and the dedicated runners' package checks. GPU initialization and inference on an actual 890M still need hardware validation.
 
 ## gfx1150 optimizations
@@ -22,7 +24,7 @@ The Qwen and Qwen4 main-engine builds enable upstream's integrated-GPU matrix-co
 
 The same two builds enable upstream's `STRATA_HIP_LTO_PARTITIONS=auto` for HIP compilation. Choose `0` in the workflow's **HIP LTO** input to disable it, including if parallel LTO exceeds the runner's resources. Upstream measured faster compilation on a different GPU; neither build-time nor inference effects have been measured for these packages.
 
-For the upstream VGPR-spill gate, these builds use separate gfx1150 baselines recorded from the current Qwen and Qwen4 builds with the pinned ROCm compiler. Upstream otherwise compares gfx1150 against a gfx1151 baseline. The gate remains enabled and rejects new or larger spills; the recorded spills are a starting point, not proof of acceptable 890M performance. Changing the upstream commit or compiler requires reviewing and updating the baselines.
+For the upstream VGPR-spill gate, these builds compare against separate gfx1150 baselines recorded from the v0.2.47 Qwen and Qwen4 builds with the pinned ROCm compiler. Upstream otherwise compares gfx1150 against a gfx1151 baseline. The gate remains enabled and rejects new or larger spills; v0.2.49 has not yet been measured against these baselines. Review any violations rather than disabling the gate, and update the baselines only after inspecting a build with the pinned compiler. The recorded spills are not proof of acceptable 890M performance.
 
 The gfx1150 hipBLASLt 1.5.0 table is packaged and normally selected automatically. `STRATA_HIPBLASLT_TABLE=off` disables automatic selection, but an explicit `STRATA_HIPBLASLT_TUNING` takes precedence. Version numbers alone do not prove that solution IDs match the bundled library build. The current table has no Qwen4-specific shapes.
 
@@ -30,7 +32,7 @@ The gfx1150 hipBLASLt 1.5.0 table is packaged and normally selected automaticall
 
 No new calibrated table or 890M performance claim is supplied here. The following procedure needs verification on the target hardware:
 
-1. Use the same gfx1150 TheRock `10.2.0a20260930` SDK and checksum pinned in [install-rocm-linux.sh](.github/workflows/scripts/install-rocm-linux.sh); a different hipBLASLt 1.5.0 build can assign different solution IDs. Build upstream's `tune_hipblaslt` with this SDK, following its [tuning instructions](https://github.com/Niko1221/Strata/blob/v0.2.47/docs/AMD_HIP.md#tuning-table).
+1. Use the same gfx1150 TheRock `10.2.0a20260930` SDK and checksum pinned in [install-rocm-linux.sh](.github/workflows/scripts/install-rocm-linux.sh); a different hipBLASLt 1.5.0 build can assign different solution IDs. Build upstream's `tune_hipblaslt` with this SDK, following its [tuning instructions](https://github.com/Niko1221/Strata/blob/v0.2.49/docs/AMD_HIP.md#tuning-table).
 2. Run representative Qwen4 prompts and context lengths with `STRATA_HIPBLASLT_VERBOSE=1`; collect the logged fallback shapes and token buckets. Calibrate those cases on the 890M with `--case` and `--tuning-out`. Do not copy solution IDs from a different GPU or library build.
 3. Test the candidate with `STRATA_HIPBLASLT_TUNING=<candidate>`; inspect the table-selection and fallback logs. Compare multiple interleaved runs against the existing table and against `STRATA_HIPBLASLT_TABLE=off` (unset the explicit tuning path for the latter), holding the prompt set and other settings constant. Check output quality as well as prefill and decode speed; tuning can change results.
 4. Preserve coverage for existing shapes before considering a replacement. Upstream's `stage_tuning.py --expect-qwen4` can check for at least one Qwen4 row, but it does not prove complete coverage or validate solution IDs. Do not replace the packaged table until the candidate and its exact SDK provenance have been reviewed.

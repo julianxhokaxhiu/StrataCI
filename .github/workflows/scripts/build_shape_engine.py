@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -207,6 +208,21 @@ def main() -> None:
         "version": version, "archs": archs, "shape": shape,
         "variant": variant, "source": os.environ["COMMIT"], "portable": True, "vision": "builtin",
     }) + "\n", encoding="utf-8")
+    inkling_rdna2 = family == "inkling" and backend == "hip" and any(
+        arch.startswith("gfx103") for arch in archs
+    )
+    if inkling_rdna2 and platform.startswith("windows"):
+        if sdk is None:
+            raise ValueError("HIP requires HP")
+        upstream = runpy.run_path(str(root / "tools/packaging/nemochonk/build.py"))
+        upstream["stage_windows_hip_rocm"](stage, sdk, archs, stage / entry)
+        rocm_bin = stage / "rocm/bin"
+        if not (rocm_bin / "rocblas.dll").is_file() or not (rocm_bin / "rocblas/library").is_dir():
+            raise RuntimeError("RDNA2 Inkling requires ROCm's rocblas.dll and rocblas/library")
+        metadata_path = stage / "BUILD.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata["lib_dirs"] = ["rocm/bin"]
+        metadata_path.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
     if platform.startswith("linux"):
         collect = [sys.executable, "tools/packaging/collect_libs.py", "--binary", str(stage / entry),
                    "--out", str(stage)]
@@ -219,6 +235,9 @@ def main() -> None:
                 collect += ["--data-arch", ",".join(archs)]
                 for library in ("rocblas", "hipblaslt"):
                     collect += ["--data", f"{sdk}/lib/{library}/library={library}/library"]
+            elif inkling_rdna2:
+                collect += ["--also", "librocblas.so*", "--data-arch", ",".join(archs),
+                            "--data", f"{sdk}/lib/rocblas/library=rocblas/library"]
         elif backend == "cuda":
             collect += ["--search", "/usr/local/cuda/lib64", "--also", "libcublasLt.so*"]
         else:

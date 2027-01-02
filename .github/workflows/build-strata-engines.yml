@@ -10,7 +10,7 @@ on:
         default: "auto"
 
 env:
-  STRATA_TAG: v0.2.47
+  STRATA_TAG: v0.2.49
 
 permissions:
   contents: read

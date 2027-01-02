@@ -101,6 +101,58 @@ class ShapeBuildTests(unittest.TestCase):
         self.assertEqual(binary.name, "strata-inkling")
         self.assertEqual(run.call_args_list[1].args[0][3:5], ["--target", "strata-inkling"])
 
+    def test_inkling_rdna2_linux_collects_rocblas_and_kernel_data(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "engine").mkdir()
+            (root / "engine/CMakeLists.txt").write_text("project(strata VERSION 0.1.101)")
+            binary = root / "runner"
+            binary.write_bytes(b"binary")
+            env = {"FAMILY": "inkling", "BACKEND": "hip", "PLATFORM": "linux-x86_64",
+                   "VARIANT": "rx6000", "ARCHS": "gfx1030;gfx1031", "HP": str(root),
+                   "COMMIT": "abc123"}
+            with patch.dict(os.environ, env), patch("build_shape_engine.Path.resolve", return_value=root), \
+                    patch("build_shape_engine.build_inkling", return_value=binary), \
+                    patch("build_shape_engine.prepare"), patch("build_shape_engine.run") as run:
+                build.main()
+            collect = run.call_args_list[0].args[0]
+            self.assertIn("librocblas.so*", collect)
+            self.assertEqual(collect[collect.index("--data-arch") + 1], "gfx1030,gfx1031")
+            self.assertIn(f"{root}/lib/rocblas/library=rocblas/library", collect)
+
+    def test_inkling_rdna2_windows_stages_upstream_rocblas_and_library_path(self) -> None:
+        for with_rocblas in (True, False):
+            with self.subTest(with_rocblas=with_rocblas), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "engine").mkdir()
+                (root / "engine/CMakeLists.txt").write_text("project(strata VERSION 0.1.101)")
+                binary = root / "runner.exe"
+                binary.write_bytes(b"binary")
+                env = {"FAMILY": "inkling", "BACKEND": "hip", "PLATFORM": "windows-x86_64",
+                       "VARIANT": "rdna2", "ARCHS": "gfx1030", "HP": str(root),
+                       "COMMIT": "abc123"}
+
+                def stage_rocm(stage: Path, sdk: Path, archs: list[str], exe: Path) -> None:
+                    self.assertEqual((sdk, archs, exe), (root, ["gfx1030"], stage / "strata-inkling.exe"))
+                    if with_rocblas:
+                        folder = stage / "rocm/bin/rocblas/library"
+                        folder.mkdir(parents=True)
+                        (stage / "rocm/bin/rocblas.dll").write_bytes(b"dll")
+
+                with patch.dict(os.environ, env), patch("build_shape_engine.Path.resolve", return_value=root), \
+                        patch("build_shape_engine.build_inkling", return_value=binary), \
+                        patch("build_shape_engine.runpy.run_path", return_value={"stage_windows_hip_rocm": stage_rocm}), \
+                        patch("build_shape_engine.run") as run:
+                    if with_rocblas:
+                        build.main()
+                        metadata = json.loads((root / "stage-inkling/BUILD.json").read_text())
+                        self.assertEqual(metadata["lib_dirs"], ["rocm/bin"])
+                        run.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "requires ROCm"):
+                            build.main()
+                        run.assert_not_called()
+
     def test_cuda_uses_plain_archs_for_native_blackwell_translation_unit(self) -> None:
         with patch("build_shape_engine.run") as run:
             build.build_inkling(Path("source"), Path("build"), "cuda", ["121"], "linux-aarch64", None)

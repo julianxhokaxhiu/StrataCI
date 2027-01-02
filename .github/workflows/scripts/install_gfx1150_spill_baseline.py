@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 
-SOURCE_COMMIT = "03bfd7fa6b43cb5cde8f060b01ffb526eda0d7b3"
+SOURCE_COMMIT = "3a78c82f1db91b6caccec3d5a8b0a4a284372aa0"
 COMPILER_SHA256 = "1cfe274fcb8f92e5ccb423173e207dda6036e4a9efcfcdf29193049849d33979"
 BASELINES = Path(__file__).resolve().parent.parent / "hip-spill-baselines"
 
